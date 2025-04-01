@@ -1,10 +1,18 @@
 import os
 import json
+import time
+import random
+import logging
 from datetime import datetime
 from sqlalchemy import create_engine, Column, Integer, String, Float, DateTime, Text, ForeignKey, Table
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker, relationship
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from dotenv import load_dotenv
+
+# Set up logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # Load environment variables
 load_dotenv()
@@ -12,8 +20,18 @@ load_dotenv()
 # Get database URL from environment variable
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-# Create SQLAlchemy engine and session
-engine = create_engine(DATABASE_URL)
+# Create SQLAlchemy engine with connection pool settings
+# and better handling of disconnects
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,  # Test connections before using them
+    pool_recycle=3600,   # Recycle connections after an hour
+    connect_args={
+        "sslmode": "prefer",  # Use SSL if available, but don't require it
+        "connect_timeout": 10,  # Connection timeout in seconds
+    }
+)
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
@@ -128,78 +146,152 @@ def save_takeoff_to_db(project_name, takeoff_name, takeoff_data, project_descrip
     Returns:
         Takeoff: The saved takeoff object
     """
-    db = get_db()
+    def _save_takeoff():
+        db = get_db()
+        try:
+            # Check if project exists, create if not
+            project = db.query(Project).filter(Project.name == project_name).first()
+            if not project:
+                project = Project(name=project_name, description=project_description)
+                db.add(project)
+                db.commit()
+                db.refresh(project)
+            
+            # Create takeoff
+            takeoff = Takeoff(
+                project_id=project.id,
+                name=takeoff_name,
+                square_footage=takeoff_data['square_footage'],
+                bedrooms=takeoff_data['bedrooms'],
+                bathrooms=takeoff_data['bathrooms'],
+                exterior_walls=takeoff_data['exterior_walls'],
+                interior_walls=takeoff_data['interior_walls'],
+                total_walls=takeoff_data['total_walls'],
+                windows=takeoff_data['windows'],
+                doors=takeoff_data['doors']
+            )
+            
+            # Set complex data
+            takeoff.set_window_details(takeoff_data['window_details'])
+            takeoff.set_door_details(takeoff_data['door_details'])
+            takeoff.set_notable_features(takeoff_data['notable_features'])
+            takeoff.set_assumptions(takeoff_data['assumptions'])
+            
+            # Save to database
+            db.add(takeoff)
+            db.commit()
+            db.refresh(takeoff)
+            
+            return takeoff
+        except Exception as e:
+            db.rollback()
+            logger.error(f"Error saving takeoff: {str(e)}")
+            raise
+        finally:
+            db.close()
     
-    # Check if project exists, create if not
-    project = db.query(Project).filter(Project.name == project_name).first()
-    if not project:
-        project = Project(name=project_name, description=project_description)
-        db.add(project)
-        db.commit()
-        db.refresh(project)
+    return db_retry(_save_takeoff)
+
+# Helper function for database retries
+def db_retry(func, max_retries=3, retry_delay=1):
+    """
+    Retry a database function in case of connection errors
     
-    # Create takeoff
-    takeoff = Takeoff(
-        project_id=project.id,
-        name=takeoff_name,
-        square_footage=takeoff_data['square_footage'],
-        bedrooms=takeoff_data['bedrooms'],
-        bathrooms=takeoff_data['bathrooms'],
-        exterior_walls=takeoff_data['exterior_walls'],
-        interior_walls=takeoff_data['interior_walls'],
-        total_walls=takeoff_data['total_walls'],
-        windows=takeoff_data['windows'],
-        doors=takeoff_data['doors']
-    )
+    Args:
+        func: The function to retry
+        max_retries: Maximum number of retry attempts
+        retry_delay: Initial delay between retries (in seconds)
     
-    # Set complex data
-    takeoff.set_window_details(takeoff_data['window_details'])
-    takeoff.set_door_details(takeoff_data['door_details'])
-    takeoff.set_notable_features(takeoff_data['notable_features'])
-    takeoff.set_assumptions(takeoff_data['assumptions'])
+    Returns:
+        The result of the function call
     
-    # Save to database
-    db.add(takeoff)
-    db.commit()
-    db.refresh(takeoff)
-    
-    return takeoff
+    Raises:
+        SQLAlchemyError: If all retry attempts fail
+    """
+    retries = 0
+    while True:
+        try:
+            return func()
+        except OperationalError as e:
+            if "SSL connection has been closed" in str(e) or "connection closed" in str(e):
+                retries += 1
+                if retries <= max_retries:
+                    # Exponential backoff with jitter
+                    sleep_time = retry_delay * (2 ** (retries - 1)) + (random.random() * retry_delay)
+                    logger.warning(f"Database connection error, retrying in {sleep_time:.2f} seconds... (Attempt {retries}/{max_retries})")
+                    time.sleep(sleep_time)
+                    continue
+            logger.error(f"Database error: {str(e)}")
+            raise
 
 # Function to get all projects
 def get_all_projects():
     """Get all projects from the database"""
-    db = get_db()
-    return db.query(Project).all()
+    def _get_projects():
+        db = get_db()
+        try:
+            return db.query(Project).all()
+        finally:
+            db.close()
+    
+    return db_retry(_get_projects)
 
 # Function to get a project by ID
 def get_project(project_id):
     """Get a project by ID"""
-    db = get_db()
-    return db.query(Project).filter(Project.id == project_id).first()
+    def _get_project():
+        db = get_db()
+        try:
+            return db.query(Project).filter(Project.id == project_id).first()
+        finally:
+            db.close()
+    
+    return db_retry(_get_project)
 
 # Function to get all takeoffs for a project
 def get_project_takeoffs(project_id):
     """Get all takeoffs for a project"""
-    db = get_db()
-    return db.query(Takeoff).filter(Takeoff.project_id == project_id).all()
+    def _get_takeoffs():
+        db = get_db()
+        try:
+            return db.query(Takeoff).filter(Takeoff.project_id == project_id).all()
+        finally:
+            db.close()
+    
+    return db_retry(_get_takeoffs)
 
 # Function to get a takeoff by ID
 def get_takeoff(takeoff_id):
     """Get a takeoff by ID"""
-    db = get_db()
-    takeoff = db.query(Takeoff).filter(Takeoff.id == takeoff_id).first()
-    return takeoff
+    def _get_takeoff():
+        db = get_db()
+        try:
+            return db.query(Takeoff).filter(Takeoff.id == takeoff_id).first()
+        finally:
+            db.close()
+    
+    return db_retry(_get_takeoff)
 
 # Function to delete a takeoff
 def delete_takeoff(takeoff_id):
     """Delete a takeoff"""
-    db = get_db()
-    takeoff = db.query(Takeoff).filter(Takeoff.id == takeoff_id).first()
-    if takeoff:
-        db.delete(takeoff)
-        db.commit()
-        return True
-    return False
+    def _delete_takeoff():
+        db = get_db()
+        try:
+            takeoff = db.query(Takeoff).filter(Takeoff.id == takeoff_id).first()
+            if takeoff:
+                db.delete(takeoff)
+                db.commit()
+                return True
+            return False
+        except Exception as e:
+            db.rollback()
+            logger.error(f"Error deleting takeoff: {str(e)}")
+            raise
+        finally:
+            db.close()
+    
+    return db_retry(_delete_takeoff)
 
 # Function to convert a takeoff object to a dictionary
 def takeoff_to_dict(takeoff):

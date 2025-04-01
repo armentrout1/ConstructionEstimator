@@ -15,11 +15,16 @@ def show_projects_page():
     """Display the projects page with saved takeoffs"""
     st.title("Saved Takeoff Projects")
     
-    # Get all projects from the database
-    projects = get_all_projects()
-    
-    if not projects:
-        st.info("No projects saved yet. Generate a takeoff and save it to create a project.")
+    try:
+        # Get all projects from the database
+        projects = get_all_projects()
+        
+        if not projects:
+            st.info("No projects saved yet. Generate a takeoff and save it to create a project.")
+            return
+    except Exception as e:
+        st.error(f"Error retrieving projects: {str(e)}")
+        st.warning("Please try again later. There was an issue connecting to the database.")
         return
     
     # Display projects in an expandable format
@@ -64,10 +69,15 @@ def show_projects_page():
 
 def display_takeoff_details(takeoff_id):
     """Display detailed information for a selected takeoff"""
-    takeoff = get_takeoff(takeoff_id)
-    
-    if not takeoff:
-        st.error("Takeoff not found.")
+    try:
+        takeoff = get_takeoff(takeoff_id)
+        
+        if not takeoff:
+            st.error("Takeoff not found.")
+            return
+    except Exception as e:
+        st.error(f"Error retrieving takeoff details: {str(e)}")
+        st.warning("Please try again later. There was an issue connecting to the database.")
         return
     
     # Convert to dictionary for easier handling
