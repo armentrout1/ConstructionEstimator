@@ -134,6 +134,7 @@ def process_image(image_path):
     
     potential_window_locations = []
     if circles is not None:
+        # Use uint16 for integer conversion to ensure compatibility
         circles = np.uint16(np.around(circles))
         for i in circles[0, :]:
             potential_window_locations.append((i[0], i[1]))
@@ -146,7 +147,7 @@ def process_image(image_path):
             aspect_ratio = float(w) / h
             rect = cv2.minAreaRect(contour)
             box = cv2.boxPoints(rect)
-            box = np.int0(box)
+            box = np.int32(box)  # Using int32 instead of int0
             rect_area = cv2.contourArea(box)
             
             # Check if this rectangle is near a wall - we're only interested in openings in walls
