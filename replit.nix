@@ -1,5 +1,7 @@
 {pkgs}: {
   deps = [
+    pkgs.postgresql
+    pkgs.glibcLocales
     pkgs.xcbuild
     pkgs.swig
     pkgs.mupdf

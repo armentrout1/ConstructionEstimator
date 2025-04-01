@@ -6,10 +6,13 @@ import io
 import pandas as pd
 import numpy as np
 import cv2
+from datetime import datetime
 
 from image_processor import process_image, process_pdf
 from takeoff_generator import generate_takeoff
 from utils import save_takeoff_to_csv
+from database import save_takeoff_to_db
+from projects import show_projects_page
 
 # Set page configuration
 st.set_page_config(
@@ -18,8 +21,36 @@ st.set_page_config(
     layout="wide"
 )
 
-# App title and description
-st.title("Construction Takeoff Generator")
+# Session state for navigation
+if 'page' not in st.session_state:
+    st.session_state.page = 'home'
+
+# Function to switch pages
+def set_page(page_name):
+    st.session_state.page = page_name
+
+# Navigation
+col1, col2 = st.columns([1, 9])
+with col1:
+    st.image("generated-icon.png", width=80)
+with col2:
+    st.title("Construction Takeoff Generator")
+
+# Navigation tabs
+tab1, tab2 = st.tabs(["Generate Takeoff", "Saved Projects"])
+
+if tab1.button("Generate New Takeoff", key="btn_takeoff"):
+    set_page('home')
+    
+if tab2.button("View Saved Projects", key="btn_projects"):
+    set_page('projects')
+
+# Show the selected page
+if st.session_state.page == 'projects':
+    show_projects_page()
+    st.stop()
+
+# Main App - Home page
 st.markdown("""
 Upload house plan images or PDFs to generate a detailed construction takeoff.
 This tool analyzes floor plans to estimate square footage, count rooms, identify architectural elements,
@@ -182,14 +213,40 @@ if uploaded_file is not None:
         
         # Export options
         st.markdown("### Export Options")
-        if st.button("Export Takeoff as CSV"):
-            csv_data = save_takeoff_to_csv(takeoff_data)
-            st.download_button(
-                label="Download CSV",
-                data=csv_data,
-                file_name="construction_takeoff.csv",
-                mime="text/csv"
-            )
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            if st.button("Export Takeoff as CSV"):
+                csv_data = save_takeoff_to_csv(takeoff_data)
+                st.download_button(
+                    label="Download CSV",
+                    data=csv_data,
+                    file_name="construction_takeoff.csv",
+                    mime="text/csv"
+                )
+        
+        with col2:
+            # Save to database
+            save_col1, save_col2 = st.columns(2)
+            with save_col1:
+                project_name = st.text_input("Project Name", placeholder="e.g., Smith Residence")
+            with save_col2:
+                takeoff_name = st.text_input("Takeoff Name", placeholder="e.g., First Floor Plan")
+            
+            project_description = st.text_area("Project Description (optional)", placeholder="Add details about this project...")
+            
+            if st.button("Save to Database"):
+                if not project_name:
+                    st.error("Please enter a project name")
+                elif not takeoff_name:
+                    st.error("Please enter a takeoff name")
+                else:
+                    try:
+                        save_takeoff_to_db(project_name, takeoff_name, takeoff_data, project_description)
+                        st.success(f"Takeoff '{takeoff_name}' saved to project '{project_name}' successfully!")
+                        st.info("View your saved takeoffs in the 'Saved Projects' tab.")
+                    except Exception as e:
+                        st.error(f"Error saving to database: {str(e)}")
             
     except Exception as e:
         error_msg = str(e)

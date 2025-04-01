@@ -1,4 +1,4 @@
-import pandas as pd
+import csv
 import io
 import json
 
@@ -12,76 +12,74 @@ def save_takeoff_to_csv(takeoff_data):
     Returns:
         str: CSV data as a string
     """
-    # Create buffer for CSV data
-    buffer = io.StringIO()
+    output = io.StringIO()
+    writer = csv.writer(output)
     
-    # Create main dataframe
-    main_data = {
-        'Metric': [
-            'Square Footage', 
-            'Bedrooms', 
-            'Bathrooms',
-            'Windows (Total)', 
-            'Doors (Total)',
-            'Exterior Walls (lin. ft)',
-            'Interior Walls (lin. ft)',
-            'Total Wall Length (lin. ft)'
-        ],
-        'Value': [
-            f"{takeoff_data['square_footage']:.2f}",
-            str(takeoff_data['bedrooms']),
-            str(takeoff_data['bathrooms']),
-            str(takeoff_data['windows']),
-            str(takeoff_data['doors']),
-            f"{takeoff_data['exterior_walls']:.2f}",
-            f"{takeoff_data['interior_walls']:.2f}",
-            f"{takeoff_data['total_walls']:.2f}"
-        ]
-    }
+    # Write header row
+    writer.writerow(["Construction Takeoff Report"])
+    writer.writerow([])
     
-    main_df = pd.DataFrame(main_data)
-    main_df.to_csv(buffer, index=False)
+    # Basic Information section
+    writer.writerow(["BASIC INFORMATION"])
+    writer.writerow(["Square Footage", f"{takeoff_data['square_footage']:.2f} sq ft"])
+    writer.writerow(["Bedrooms", takeoff_data['bedrooms']])
+    writer.writerow(["Bathrooms", takeoff_data['bathrooms']])
+    writer.writerow([])
     
-    # Add a blank line
-    buffer.write("\n")
+    # Wall Measurements section
+    writer.writerow(["WALL MEASUREMENTS"])
+    writer.writerow(["Exterior Walls", f"{takeoff_data['exterior_walls']:.2f} linear ft"])
+    writer.writerow(["Interior Walls", f"{takeoff_data['interior_walls']:.2f} linear ft"])
+    writer.writerow(["Total Wall Length", f"{takeoff_data['total_walls']:.2f} linear ft"])
+    writer.writerow([])
     
-    # Add window details
-    buffer.write("WINDOW DETAILS\n")
+    # Openings section
+    writer.writerow(["OPENINGS"])
+    writer.writerow(["Total Windows", takeoff_data['windows']])
+    writer.writerow(["Total Doors", takeoff_data['doors']])
+    writer.writerow([])
+    
+    # Window Details
     if takeoff_data['window_details']:
-        window_df = pd.DataFrame(takeoff_data['window_details'])
-        window_df.to_csv(buffer, index=False)
-    else:
-        buffer.write("No window details available\n")
+        writer.writerow(["WINDOW DETAILS"])
+        writer.writerow(["Type", "Width", "Height", "Location"])
+        for window in takeoff_data['window_details']:
+            writer.writerow([
+                window.get("type", "Standard"),
+                f"{window.get('width', 'N/A')} {window.get('width_unit', 'ft')}",
+                f"{window.get('height', 'N/A')} {window.get('height_unit', 'ft')}",
+                window.get("location", "N/A")
+            ])
+        writer.writerow([])
     
-    # Add a blank line
-    buffer.write("\n")
-    
-    # Add door details
-    buffer.write("DOOR DETAILS\n")
+    # Door Details
     if takeoff_data['door_details']:
-        door_df = pd.DataFrame(takeoff_data['door_details'])
-        door_df.to_csv(buffer, index=False)
-    else:
-        buffer.write("No door details available\n")
+        writer.writerow(["DOOR DETAILS"])
+        writer.writerow(["Type", "Width", "Height", "Location"])
+        for door in takeoff_data['door_details']:
+            writer.writerow([
+                door.get("type", "Standard"),
+                f"{door.get('width', 'N/A')} {door.get('width_unit', 'ft')}",
+                f"{door.get('height', 'N/A')} {door.get('height_unit', 'ft')}",
+                door.get("location", "N/A")
+            ])
+        writer.writerow([])
     
-    # Add a blank line
-    buffer.write("\n")
+    # Notable Features
+    if takeoff_data['notable_features']:
+        writer.writerow(["NOTABLE FEATURES"])
+        for feature in takeoff_data['notable_features']:
+            writer.writerow([feature])
+        writer.writerow([])
     
-    # Add notable features
-    buffer.write("NOTABLE FEATURES\n")
-    for i, feature in enumerate(takeoff_data['notable_features']):
-        buffer.write(f"{i+1},{feature}\n")
-    
-    # Add a blank line
-    buffer.write("\n")
-    
-    # Add assumptions
-    buffer.write("ASSUMPTIONS\n")
-    for i, assumption in enumerate(takeoff_data['assumptions']):
-        buffer.write(f"{i+1},{assumption}\n")
+    # Assumptions
+    if takeoff_data['assumptions']:
+        writer.writerow(["ASSUMPTIONS"])
+        for assumption in takeoff_data['assumptions']:
+            writer.writerow([assumption])
     
     # Get the CSV data as a string
-    csv_data = buffer.getvalue()
-    buffer.close()
+    csv_data = output.getvalue()
+    output.close()
     
     return csv_data
