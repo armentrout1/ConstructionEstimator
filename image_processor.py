@@ -4,6 +4,7 @@ import os
 import fitz  # PyMuPDF for PDF processing
 from PIL import Image
 import io
+import tempfile
 
 def process_image(image_path):
     """
@@ -29,18 +30,32 @@ def process_image(image_path):
     # Apply Gaussian blur to reduce noise
     blurred = cv2.GaussianBlur(gray, (5, 5), 0)
     
-    # Apply thresholding to create a binary image
-    _, binary = cv2.threshold(blurred, 200, 255, cv2.THRESH_BINARY_INV)
+    # Use adaptive thresholding which works better with varying lighting conditions
+    binary = cv2.adaptiveThreshold(blurred, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
+                                  cv2.THRESH_BINARY_INV, 11, 2)
     
-    # Find contours in the binary image
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    # Apply morphological operations to clean up the binary image
+    kernel = np.ones((3, 3), np.uint8)
+    binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel, iterations=1)
+    binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, kernel, iterations=1)
     
-    # Filter contours to identify walls
+    # Find contours in the binary image with hierarchical information
+    contours, hierarchy = cv2.findContours(binary, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_SIMPLE)
+    
+    # Filter contours to identify walls (more sophisticated approach)
     wall_contours = []
-    for contour in contours:
+    for i, contour in enumerate(contours):
         area = cv2.contourArea(contour)
-        if area > 100:  # Filter small contours
-            wall_contours.append(contour)
+        perimeter = cv2.arcLength(contour, True)
+        
+        # Filter based on area and perimeter (to catch meaningful shapes)
+        if area > 100 and perimeter > 40:
+            # Calculate contour compactness (helps identify walls vs furniture)
+            compactness = 4 * np.pi * area / (perimeter * perimeter) if perimeter > 0 else 0
+            
+            # Walls tend to have low compactness (not circular)
+            if compactness < 0.6:
+                wall_contours.append(contour)
     
     # Detect rectangular shapes (possible rooms)
     rooms = []
@@ -101,26 +116,66 @@ def process_image(image_path):
         # Interior walls are total minus exterior
         interior_wall_length = total_wall_length - exterior_wall_length
     
-    # Detect windows and doors
-    # (This is simplified - in a real application, more sophisticated 
-    # detection would be needed)
+    # Detect windows and doors with improved algorithm
     windows = []
     doors = []
     
-    # Simplified detection: looking for small rectangles near walls
-    # Could be either windows or doors
+    # Use Hough circles to detect potential windows (many windows are drawn with arcs)
+    circles = cv2.HoughCircles(
+        blurred, 
+        cv2.HOUGH_GRADIENT, 
+        dp=1.2, 
+        minDist=20, 
+        param1=50, 
+        param2=30, 
+        minRadius=5, 
+        maxRadius=30
+    )
+    
+    potential_window_locations = []
+    if circles is not None:
+        circles = np.uint16(np.around(circles))
+        for i in circles[0, :]:
+            potential_window_locations.append((i[0], i[1]))
+    
+    # Look for rectangles that might be doors or windows
     for contour in contours:
         area = cv2.contourArea(contour)
-        if 100 < area < 1000:  # Small-medium sized rectangular regions
+        if 100 < area < 2000:  # Small-medium sized regions
             x, y, w, h = cv2.boundingRect(contour)
             aspect_ratio = float(w) / h
+            rect = cv2.minAreaRect(contour)
+            box = cv2.boxPoints(rect)
+            box = np.int0(box)
+            rect_area = cv2.contourArea(box)
             
-            # Rough heuristic - doors tend to be taller
-            if 0.1 < aspect_ratio < 0.5:
-                doors.append((x, y, w, h))
-            # Windows tend to be wider
-            elif 0.5 <= aspect_ratio < 2.0:
-                windows.append((x, y, w, h))
+            # Check if this rectangle is near a wall - we're only interested in openings in walls
+            near_wall = False
+            for wall_contour in wall_contours:
+                dist = cv2.pointPolygonTest(wall_contour, (x + w//2, y + h//2), True)
+                if abs(dist) < 20:  # Within 20 pixels of a wall
+                    near_wall = True
+                    break
+            
+            if near_wall:
+                # Check if it might be a window - windows often have circles or arcs
+                is_near_circle = False
+                for cx, cy in potential_window_locations:
+                    if x <= cx <= x+w and y <= cy <= y+h:
+                        is_near_circle = True
+                        break
+                
+                # Use aspect ratio and other heuristics to classify
+                if is_near_circle or 0.5 <= aspect_ratio <= 2.0:
+                    # Windows tend to be close to a square or wider than tall
+                    windows.append((x, y, w, h))
+                elif 0.1 < aspect_ratio < 0.5:
+                    # Doors tend to be taller than wide
+                    doors.append((x, y, w, h))
+                elif area > 500 and rect_area > 0 and area/rect_area > 0.7:
+                    # Larger rectangular areas that are mostly filled
+                    # are more likely to be doors
+                    doors.append((x, y, w, h))
     
     # Estimate square footage based on the area of the largest contour
     if wall_contours:
@@ -193,9 +248,10 @@ def process_pdf(pdf_path):
         img_data = pix.tobytes("png")
         img = cv2.imdecode(np.frombuffer(img_data, np.uint8), cv2.IMREAD_COLOR)
         
-        # Save to a temporary file
-        temp_img_path = f"temp_page_{page_num}.png"
-        cv2.imwrite(temp_img_path, img)
+        # Use a temporary file with proper cleanup
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.png') as tmp_file:
+            temp_img_path = tmp_file.name
+            cv2.imwrite(temp_img_path, img)
         
         try:
             # Process the image

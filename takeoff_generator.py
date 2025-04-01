@@ -30,17 +30,47 @@ def generate_takeoff(processed_data, scale_factor=None):
         # Assuming the average bedroom is about 100-120 sq ft
         # and average door width is 3 feet
         if processed_data['doors']:
+            # Standard door widths are typically 2.5-3 feet
             avg_door_width_pixels = np.mean([door[2] for door in processed_data['doors']])
-            scale_factor = 3 / avg_door_width_pixels  # Assuming 3 ft door width
-            takeoff['assumptions'].append(f"Scale factor estimated based on average door width (3 ft)")
+            if avg_door_width_pixels > 0:
+                scale_factor = 3 / avg_door_width_pixels  # Assuming 3 ft door width
+                takeoff['assumptions'].append(f"Scale factor estimated based on average door width (3 ft)")
+            else:
+                scale_factor = 0.02  # Fallback value
+                takeoff['assumptions'].append("Door detection issue. Using default scale factor of 0.02 ft/pixel")
+        elif processed_data['windows']:
+            # Standard window widths are typically 2-4 feet
+            avg_window_width_pixels = np.mean([window[2] for window in processed_data['windows']])
+            if avg_window_width_pixels > 0:
+                scale_factor = 3 / avg_window_width_pixels  # Assuming 3 ft window width
+                takeoff['assumptions'].append(f"Scale factor estimated based on average window width (3 ft)")
+            else:
+                scale_factor = 0.02  # Fallback value
+                takeoff['assumptions'].append("Window detection issue. Using default scale factor of 0.02 ft/pixel")
         else:
-            # Default assumption if no doors detected
-            scale_factor = 0.02  # 1 pixel = 0.02 ft (rough estimate)
-            takeoff['assumptions'].append("No doors detected for scale reference. Using default scale factor of 0.02 ft/pixel")
+            # Default assumption if no doors or windows detected
+            # Based on standard architectural drawing scales
+            scale_factor = 0.03  # 1 pixel = 0.03 ft (improved estimate)
+            takeoff['assumptions'].append("No doors or windows detected for scale reference. Using standard scale factor of 0.03 ft/pixel")
     
     # Calculate square footage
     # Convert pixel area to square feet using the scale factor squared
     square_footage = processed_data['square_footage_pixels'] * (scale_factor ** 2)
+    
+    # Realistic sanity check on square footage
+    if square_footage < 200:
+        square_footage_adjusted = 1000  # Minimum realistic house size
+        adjustment_factor = square_footage_adjusted / square_footage if square_footage > 0 else 50
+        scale_factor = scale_factor * np.sqrt(adjustment_factor)
+        square_footage = square_footage_adjusted
+        takeoff['assumptions'].append(f"Square footage was unrealistically small. Adjusted scale to estimate {square_footage_adjusted} sq ft")
+    elif square_footage > 10000:
+        square_footage_adjusted = 5000  # Maximum realistic house size for typical plans
+        adjustment_factor = square_footage_adjusted / square_footage if square_footage > 0 else 0.5
+        scale_factor = scale_factor * np.sqrt(adjustment_factor)
+        square_footage = square_footage_adjusted
+        takeoff['assumptions'].append(f"Square footage was unrealistically large. Adjusted scale to estimate {square_footage_adjusted} sq ft")
+    
     takeoff['square_footage'] = square_footage
     
     # Convert wall lengths

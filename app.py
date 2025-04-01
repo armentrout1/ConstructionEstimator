@@ -4,6 +4,8 @@ import tempfile
 from PIL import Image
 import io
 import pandas as pd
+import numpy as np
+import cv2
 
 from image_processor import process_image, process_pdf
 from takeoff_generator import generate_takeoff
@@ -24,9 +26,15 @@ This tool analyzes floor plans to estimate square footage, count rooms, identify
 and provide a comprehensive breakdown for construction estimation.
 """)
 
-# File uploader
-uploaded_file = st.file_uploader("Upload a house plan (Image or PDF)", 
-                                type=["jpg", "jpeg", "png", "pdf"])
+# File uploader with enhanced error handling
+st.markdown("### Upload House Plan")
+st.markdown("Please upload an architectural floor plan image or PDF file.")
+
+# Use a unique key for the file uploader to ensure proper state management
+uploaded_file = st.file_uploader("Choose a file", 
+                                type=["jpg", "jpeg", "png", "pdf"],
+                                key="house_plan_uploader", 
+                                help="Supported formats: JPG, PNG, and PDF files")
 
 # Scale input
 st.markdown("### Plan Scale Settings")
@@ -61,25 +69,65 @@ else:
 if uploaded_file is not None:
     file_extension = uploaded_file.name.split('.')[-1].lower()
     
-    # Create a temporary file to process
-    with tempfile.NamedTemporaryFile(delete=False, suffix=f'.{file_extension}') as tmp_file:
-        tmp_file.write(uploaded_file.getvalue())
-        temp_file_path = tmp_file.name
-    
     try:
         # Display the uploaded file
         st.markdown("### Uploaded Plan")
+        
         if file_extension == 'pdf':
             st.warning("PDF preview not available. Processing PDF content...")
+            # Create a temporary file to process PDF
+            with tempfile.NamedTemporaryFile(delete=False, suffix=f'.{file_extension}') as tmp_file:
+                tmp_file.write(uploaded_file.getvalue())
+                temp_file_path = tmp_file.name
+            
             processed_data = process_pdf(temp_file_path)
+            
+            # Clean up the temp file right away
+            if os.path.exists(temp_file_path):
+                os.unlink(temp_file_path)
+                
         else:
             # Display the image
             image = Image.open(uploaded_file)
             st.image(image, caption="Uploaded House Plan", use_column_width=True)
             
-            # Process the image
+            # Process the image directly from bytes instead of from a file
             with st.spinner("Processing image..."):
+                # Convert to a numpy array that OpenCV can process
+                file_bytes = np.asarray(bytearray(uploaded_file.getvalue()), dtype=np.uint8)
+                img = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+                
+                if img is None:
+                    st.error("Could not read the uploaded image. Please try another image.")
+                    st.stop()
+                
+                # Create a temporary in-memory result dictionary with the same structure
+                # as would be returned by process_image
+                height, width = img.shape[:2]
+                
+                # Create a grayscale version for processing
+                gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+                
+                # Apply Gaussian blur to reduce noise
+                blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+                
+                # Apply thresholding to create a binary image
+                _, binary = cv2.threshold(blurred, 200, 255, cv2.THRESH_BINARY_INV)
+                
+                # Find contours in the binary image
+                contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                
+                # Use the process_image function in memory by creating a temporary file just for this
+                # Create a temporary file to process the image
+                with tempfile.NamedTemporaryFile(delete=False, suffix=f'.{file_extension}') as tmp_file:
+                    cv2.imwrite(tmp_file.name, img)
+                    temp_file_path = tmp_file.name
+                
                 processed_data = process_image(temp_file_path)
+                
+                # Clean up the temp file right away
+                if os.path.exists(temp_file_path):
+                    os.unlink(temp_file_path)
         
         # Generate takeoff
         with st.spinner("Generating takeoff..."):
@@ -144,12 +192,37 @@ if uploaded_file is not None:
             )
             
     except Exception as e:
-        st.error(f"Error processing file: {str(e)}")
+        error_msg = str(e)
+        st.error(f"Error processing file: {error_msg}")
+        
+        # Provide more helpful error messages based on the error type
+        if "Could not read image file" in error_msg or "Could not read the uploaded image" in error_msg:
+            st.warning("""
+            **Tips for successful file upload:**
+            1. Make sure the file is a valid house plan image or PDF
+            2. Try converting the file to a different format (e.g., PNG or JPG)
+            3. Check that the file isn't corrupted
+            4. Try a different house plan image
+            """)
+        elif "FileNotFoundError" in error_msg:
+            st.warning("""
+            **File processing error:**
+            There was an issue with the temporary file handling. Please try uploading again.
+            """)
+        elif "ValueError" in error_msg:
+            st.warning("""
+            **Value error:**
+            There was a problem with the data in the uploaded file. Try a different floor plan.
+            """)
+        elif "opencv" in error_msg.lower():
+            st.warning("""
+            **Image processing error:**
+            There was an issue analyzing the image. Try using a clearer floor plan with good contrast.
+            """)
     
-    # Clean up the temp file
+    # We don't need this finally block anymore since we're cleaning up files as we go
     finally:
-        if os.path.exists(temp_file_path):
-            os.unlink(temp_file_path)
+        pass  # Files are cleaned up already within the try block
             
 # Add footer
 st.markdown("---")
