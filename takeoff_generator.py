@@ -3,15 +3,46 @@ import pandas as pd
 
 def generate_takeoff(processed_data, scale_factor=None):
     """
-    Generate a construction takeoff from processed image data.
+    Generate a construction takeoff from processed image data or schedule data.
     
     Args:
-        processed_data (dict): Data from the processed image
+        processed_data (dict): Data from the processed image or schedule document
         scale_factor (float, optional): Scale factor for converting pixels to real-world units
         
     Returns:
         dict: Construction takeoff data
     """
+    # Check if this data is from a schedule processor
+    # Schedule processor includes bedrooms, bathrooms, window_details, and door_details directly
+    is_schedule_data = False
+    
+    # Check for keys that would be in schedule data
+    if all(key in processed_data for key in ['bedrooms', 'bathrooms', 'window_details', 'door_details']):
+        is_schedule_data = True
+    
+    # If from schedule processor, use the data directly
+    if is_schedule_data:
+        takeoff = {
+            'square_footage': processed_data.get('square_footage', 0),
+            'bedrooms': processed_data.get('bedrooms', 0),
+            'bathrooms': processed_data.get('bathrooms', 0),
+            'windows': processed_data.get('windows', 0),
+            'doors': processed_data.get('doors', 0),
+            'exterior_walls': processed_data.get('exterior_walls', 0),
+            'interior_walls': processed_data.get('interior_walls', 0),
+            'total_walls': processed_data.get('total_walls', 0),
+            'window_details': processed_data.get('window_details', []),
+            'door_details': processed_data.get('door_details', []),
+            'notable_features': processed_data.get('notable_features', []),
+            'assumptions': processed_data.get('assumptions', [])
+        }
+        
+        # Add an additional assumption for clarity
+        takeoff['assumptions'].append("This takeoff is based on schedule analysis from architectural documents")
+        
+        return takeoff
+        
+    # For standard image processing data:
     # Initialize the takeoff result
     takeoff = {
         'bedrooms': 0,

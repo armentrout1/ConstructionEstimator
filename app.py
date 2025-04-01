@@ -7,12 +7,18 @@ import pandas as pd
 import numpy as np
 import cv2
 from datetime import datetime
+import logging
 
 from image_processor import process_image, process_pdf
 from takeoff_generator import generate_takeoff
 from utils import save_takeoff_to_csv
 from database import save_takeoff_to_db
 from projects import show_projects_page
+from schedule_processor import process_schedule_document, extract_text_from_pdf, detect_document_type
+
+# Set up logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 # Set page configuration
 st.set_page_config(
@@ -111,7 +117,36 @@ if uploaded_file is not None:
                 tmp_file.write(uploaded_file.getvalue())
                 temp_file_path = tmp_file.name
             
-            processed_data = process_pdf(temp_file_path)
+            # First, determine if this is a schedule document or a floor plan
+            text_content = extract_text_from_pdf(temp_file_path)
+            document_type = detect_document_type(text_content)
+            
+            if document_type == 'schedule':
+                st.info("Detected a schedule-type document (door schedules, finish schedules, etc.).")
+                
+                # Provide additional explanation
+                with st.expander("About Schedule-Type Documents"):
+                    st.markdown("""
+                    **Schedule-type documents** contain tables with information about doors, windows, finishes, etc., 
+                    but don't contain visual floor plans that show walls and room layouts.
+                    
+                    For these types of documents, we use text extraction to gather information about:
+                    - Doors and windows (counts, sizes, types)
+                    - Rooms and room types
+                    - Finishes and materials
+                    
+                    The measurements (square footage, wall lengths) will be estimated based on statistical 
+                    averages for the number of bedrooms and other rooms detected.
+                    
+                    For the most accurate results, consider uploading an actual floor plan drawing.
+                    """)
+                
+                # Process the schedule document
+                with st.spinner("Extracting information from document schedules..."):
+                    processed_data = process_schedule_document(temp_file_path)
+            else:
+                # Process as a regular floor plan PDF
+                processed_data = process_pdf(temp_file_path)
             
             # Clean up the temp file right away
             if os.path.exists(temp_file_path):
@@ -163,9 +198,20 @@ if uploaded_file is not None:
         # Generate takeoff
         with st.spinner("Generating takeoff..."):
             takeoff_data = generate_takeoff(processed_data, scale_factor)
+            
+        # Check if this is from a schedule document (add a source field)
+        is_schedule_data = False
+        if "assumptions" in takeoff_data:
+            for assumption in takeoff_data["assumptions"]:
+                if "schedule" in assumption.lower():
+                    is_schedule_data = True
+                    break
         
         # Display results
         st.markdown("## Construction Takeoff Results")
+        
+        if is_schedule_data:
+            st.info("This takeoff was generated from a schedule-type document rather than a visual floor plan, so measurements are estimated based on standard assumptions.")
         
         col1, col2 = st.columns(2)
         
