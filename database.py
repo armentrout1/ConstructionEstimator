@@ -157,25 +157,43 @@ def save_takeoff_to_db(project_name, takeoff_name, takeoff_data, project_descrip
                 db.commit()
                 db.refresh(project)
             
-            # Create takeoff
+            # Convert any NumPy values to standard Python types
+            # This is necessary because SQLAlchemy/PostgreSQL can't handle NumPy types directly
+            cleaned_data = {}
+            for key, value in takeoff_data.items():
+                # Check if it's a NumPy type and convert to native Python type
+                if hasattr(value, 'dtype') and hasattr(value, 'item'):  # NumPy scalar type check
+                    cleaned_data[key] = value.item()  # Convert NumPy scalar to Python scalar
+                elif key in ['exterior_walls', 'interior_walls', 'total_walls', 'square_footage'] and value is not None:
+                    # Ensure these are converted to float
+                    try:
+                        cleaned_data[key] = float(value)
+                    except (ValueError, TypeError):
+                        # If conversion fails, use a default value
+                        cleaned_data[key] = 0.0
+                        logger.warning(f"Could not convert {key}={value} to float, using 0.0")
+                else:
+                    cleaned_data[key] = value
+            
+            # Create takeoff with cleaned data
             takeoff = Takeoff(
                 project_id=project.id,
                 name=takeoff_name,
-                square_footage=takeoff_data['square_footage'],
-                bedrooms=takeoff_data['bedrooms'],
-                bathrooms=takeoff_data['bathrooms'],
-                exterior_walls=takeoff_data['exterior_walls'],
-                interior_walls=takeoff_data['interior_walls'],
-                total_walls=takeoff_data['total_walls'],
-                windows=takeoff_data['windows'],
-                doors=takeoff_data['doors']
+                square_footage=cleaned_data.get('square_footage', 0),
+                bedrooms=cleaned_data.get('bedrooms', 0),
+                bathrooms=cleaned_data.get('bathrooms', 0),
+                exterior_walls=cleaned_data.get('exterior_walls', 0),
+                interior_walls=cleaned_data.get('interior_walls', 0),
+                total_walls=cleaned_data.get('total_walls', 0),
+                windows=cleaned_data.get('windows', 0),
+                doors=cleaned_data.get('doors', 0)
             )
             
             # Set complex data
-            takeoff.set_window_details(takeoff_data['window_details'])
-            takeoff.set_door_details(takeoff_data['door_details'])
-            takeoff.set_notable_features(takeoff_data['notable_features'])
-            takeoff.set_assumptions(takeoff_data['assumptions'])
+            takeoff.set_window_details(cleaned_data.get('window_details', []))
+            takeoff.set_door_details(cleaned_data.get('door_details', []))
+            takeoff.set_notable_features(cleaned_data.get('notable_features', []))
+            takeoff.set_assumptions(cleaned_data.get('assumptions', []))
             
             # Save to database
             db.add(takeoff)
